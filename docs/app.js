@@ -28,6 +28,14 @@
   const zoomResetBtn = document.getElementById("zoom-reset-btn");
   const zoomReadoutEl = document.getElementById("zoom-readout");
 
+  // Table of contents elements
+  const tocToggleBtn = document.getElementById("toc-toggle");
+  const tocModalEl = document.getElementById("toc-modal");
+  const tocBackdropEl = document.getElementById("toc-modal-backdrop");
+  const tocCloseBtn = document.getElementById("toc-modal-close");
+  const tocTitleEl = document.getElementById("toc-modal-title");
+  const tocListEl = document.getElementById("toc-list");
+
   if (!DATA || !Array.isArray(DATA.sections)) {
     mainEl.innerHTML =
       '<div class="empty-state"><h2>Data file unavailable</h2><p>Confirm that data.js sits beside index.html and reload the page.</p></div>';
@@ -486,6 +494,36 @@
     recallToggleBtn.setAttribute("aria-pressed", String(state.recallMode));
   }
 
+  // Desktop Collapse Controls
+  const desktopMq = window.matchMedia("(min-width: 1024px)");
+  const appShellEl = document.querySelector(".app-shell");
+  let sidebarCollapsed = readPref("sn_sidebar_collapsed", false);
+
+  function syncMenuToggle() {
+    if (desktopMq.matches) {
+      appShellEl.classList.toggle("sidebar-collapsed", sidebarCollapsed);
+      menuToggleBtn.setAttribute("aria-expanded", String(!sidebarCollapsed));
+      menuToggleBtn.setAttribute(
+        "aria-label",
+        sidebarCollapsed ? "Expand navigation sidebar" : "Collapse navigation sidebar"
+      );
+    } else {
+      appShellEl.classList.remove("sidebar-collapsed");
+      menuToggleBtn.setAttribute("aria-expanded", String(sidebarEl.classList.contains("is-open")));
+      menuToggleBtn.setAttribute("aria-label", "Open navigation menu");
+    }
+  }
+
+  function handleMenuToggle() {
+    if (desktopMq.matches) {
+      sidebarCollapsed = !sidebarCollapsed;
+      writePref("sn_sidebar_collapsed", sidebarCollapsed);
+      syncMenuToggle();
+    } else {
+      openSidebar();
+    }
+  }
+
   // Mobile Drawer Controls
   function openSidebar() {
     sidebarEl.classList.add("is-open");
@@ -497,7 +535,7 @@
   function closeSidebar() {
     sidebarEl.classList.remove("is-open");
     sidebarBackdropEl.hidden = true;
-    menuToggleBtn.setAttribute("aria-expanded", "false");
+    syncMenuToggle();
     if (modalEl.hidden) {
       document.body.style.overflow = "";
     }
@@ -536,9 +574,9 @@
           '<h3 class="jump-card-title">' +
           escapeHtml(sec.title) +
           "</h3>" +
-          '<p class="jump-card-sub">' +
-          escapeHtml(sec.subtitle) +
-          "</p>" +
+          (sec.group === "Core Lectures"
+            ? '<p class="jump-card-sub">' + escapeHtml(sec.subtitle) + "</p>"
+            : "") +
           "</a>";
       });
 
@@ -617,7 +655,9 @@
     // 1. Header
     html += '<header class="section-header">';
     html += '<h1 class="section-title">' + renderRichText(sec.title) + "</h1>";
-    html += '<p class="section-subtitle">' + renderRichText(sec.subtitle) + "</p>";
+    if (sec.group === "Core Lectures") {
+      html += '<p class="section-subtitle">' + renderRichText(sec.subtitle) + "</p>";
+    }
 
     // Collapsible High-Priority Emphasis Index
     html += '<details class="emphasis-index">';
@@ -645,9 +685,8 @@
     html += "</header>";
 
     // 2. Concept Map (Mermaid)
-    html += '<section class="diagram-card" aria-label="Concept map">';
+    html += '<section class="diagram-card" id="concept-map" aria-label="Concept map">';
     html += '<div class="diagram-card-header">';
-    html += '<span class="diagram-card-label">Concept Map</span>';
     html +=
       '<button type="button" id="expand-diagram-btn" class="diagram-expand-btn">' +
       '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
@@ -684,7 +723,7 @@
       }).length;
       html += '<div class="mode-banner mode-banner-recall">';
       html +=
-        '<span>Recall mode active. Read cues on the left, then click a blurred panel to check notes. Revealed <strong id="recall-count">' +
+        '<span>Revealed <strong id="recall-count">' +
         revealedCount +
         "</strong> of " +
         visibleEntries.length +
@@ -706,10 +745,6 @@
         "</div>";
     } else {
       html += '<section class="cornell-wrapper" aria-label="Cornell cues and notes">';
-      html += '<div class="cornell-col-header" aria-hidden="true">';
-      html += '<div class="cornell-col-title"><span>Cues</span><span class="cornell-col-hint">Keywords &amp; recall checks</span></div>';
-      html += '<div class="cornell-col-title"><span>Notes</span><span class="cornell-col-hint">Atomic example-first bullets</span></div>';
-      html += "</div>";
 
       visibleEntries.forEach(function (entry) {
         const row = entry.row;
@@ -1222,6 +1257,7 @@
   function renderCurrent(opts) {
     const options = opts || {};
     updateToggleButtons();
+    tocToggleBtn.hidden = Boolean(state.query.trim());
     updateSidebarActive();
     if (state.query.trim()) {
       renderSearchResults(state.query);
@@ -1244,6 +1280,113 @@
     const hasVal = searchInput.value.length > 0;
     searchClearBtn.hidden = !hasVal;
     searchKbd.hidden = hasVal;
+  }
+
+  // Table of Contents Modal
+  function tocItem(attrs, num, labelHtml, isPriority) {
+    return (
+      '<button type="button" class="toc-item" ' +
+      attrs +
+      ">" +
+      (num ? '<span class="toc-num">' + num + "</span>" : "") +
+      '<span class="toc-text">' +
+      labelHtml +
+      "</span>" +
+      (isPriority ? '<span class="toc-priority" role="img" aria-label="High priority" title="High priority"></span>' : "") +
+      "</button>"
+    );
+  }
+
+  function buildToc() {
+    let html = "";
+    if (state.route === "overview") {
+      DATA.groups.forEach(function (grp) {
+        html += '<div class="toc-group">' + escapeHtml(grp.name) + "</div>";
+        grp.sectionIds.forEach(function (sid) {
+          const sec = sectionById.get(sid);
+          if (!sec) return;
+          html += tocItem('data-toc-route="' + escapeHtml(sec.id) + '"', "", escapeHtml(sec.title), false);
+        });
+      });
+      return { title: escapeHtml(DATA.meta.title), html: html };
+    }
+
+    const sec = sectionById.get(state.route);
+    if (!sec) return null;
+    if (sec.diagram) {
+      html += tocItem('data-toc-target="concept-map"', "", "Concept Map", false);
+    }
+    getVisibleRows(sec).forEach(function (entry) {
+      html += tocItem(
+        'data-toc-target="row-' + escapeHtml(entry.row.id) + '"',
+        String(entry.rowNumber).padStart(2, "0"),
+        renderRichText(entry.row.topic),
+        Boolean(entry.row.highPriority)
+      );
+    });
+    return { title: renderRichText(sec.title), html: html };
+  }
+
+  function markCurrentTocItem() {
+    const items = Array.from(tocListEl.querySelectorAll("[data-toc-target]"));
+    const line = document.querySelector(".topbar").getBoundingClientRect().bottom + 24;
+    let current = null;
+    items.forEach(function (item) {
+      const target = document.getElementById(item.getAttribute("data-toc-target"));
+      if (target && target.getBoundingClientRect().top <= line) {
+        current = item;
+      }
+    });
+    if (state.route === "overview") {
+      return null;
+    }
+    if (current) {
+      current.classList.add("is-current");
+      current.setAttribute("aria-current", "location");
+    }
+    return current;
+  }
+
+  function openToc() {
+    if (state.query.trim()) return;
+    const toc = buildToc();
+    if (!toc) return;
+    closeDiagramModal();
+    tocTitleEl.innerHTML = toc.title;
+    tocListEl.innerHTML = toc.html;
+    const current = markCurrentTocItem();
+    tocModalEl.hidden = false;
+    tocToggleBtn.setAttribute("aria-expanded", "true");
+    document.body.style.overflow = "hidden";
+    const focusEl = current || tocListEl.querySelector(".toc-item");
+    if (focusEl) {
+      focusEl.scrollIntoView({ block: "center" });
+      focusEl.focus({ preventScroll: true });
+    }
+  }
+
+  function closeToc(restoreFocus) {
+    if (tocModalEl.hidden) return;
+    tocModalEl.hidden = true;
+    tocListEl.innerHTML = "";
+    tocToggleBtn.setAttribute("aria-expanded", "false");
+    if (!sidebarEl.classList.contains("is-open")) {
+      document.body.style.overflow = "";
+    }
+    if (restoreFocus) {
+      tocToggleBtn.focus();
+    }
+  }
+
+  function jumpToTarget(id) {
+    const targetEl = document.getElementById(id);
+    if (!targetEl) return;
+    targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (targetEl.classList.contains("cornell-row")) {
+      targetEl.classList.remove("flash-focus");
+      void targetEl.offsetWidth;
+      targetEl.classList.add("flash-focus");
+    }
   }
 
   // Diagram Modal Controls
@@ -1308,7 +1451,11 @@
     navigateTo("overview", { clearSearch: true });
   });
 
-  menuToggleBtn.addEventListener("click", openSidebar);
+  menuToggleBtn.addEventListener("click", handleMenuToggle);
+  desktopMq.addEventListener("change", function () {
+    if (desktopMq.matches) closeSidebar();
+    syncMenuToggle();
+  });
   sidebarCloseBtn.addEventListener("click", closeSidebar);
   sidebarBackdropEl.addEventListener("click", closeSidebar);
 
@@ -1484,6 +1631,47 @@
     }
   }
 
+  // Table of contents events
+  tocToggleBtn.addEventListener("click", function () {
+    if (tocModalEl.hidden) {
+      openToc();
+    } else {
+      closeToc(true);
+    }
+  });
+  tocCloseBtn.addEventListener("click", function () {
+    closeToc(true);
+  });
+  tocBackdropEl.addEventListener("click", function () {
+    closeToc(true);
+  });
+  tocListEl.addEventListener("click", function (e) {
+    const routeBtn = e.target.closest("[data-toc-route]");
+    if (routeBtn) {
+      closeToc(false);
+      navigateTo(routeBtn.getAttribute("data-toc-route"), { clearSearch: true });
+      return;
+    }
+    const targetBtn = e.target.closest("[data-toc-target]");
+    if (targetBtn) {
+      closeToc(false);
+      jumpToTarget(targetBtn.getAttribute("data-toc-target"));
+    }
+  });
+  tocListEl.addEventListener("keydown", function (e) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
+    const items = Array.from(tocListEl.querySelectorAll(".toc-item"));
+    if (!items.length) return;
+    e.preventDefault();
+    const idx = items.indexOf(document.activeElement);
+    let next;
+    if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = items.length - 1;
+    else if (e.key === "ArrowDown") next = idx < 0 ? 0 : Math.min(items.length - 1, idx + 1);
+    else next = idx < 0 ? 0 : Math.max(0, idx - 1);
+    items[next].focus();
+  });
+
   // Modal zoom & close events
   modalCloseBtn.addEventListener("click", closeDiagramModal);
   modalBackdropEl.addEventListener("click", closeDiagramModal);
@@ -1519,6 +1707,10 @@
     const isTyping = tag === "INPUT" || tag === "TEXTAREA" || (e.target && e.target.isContentEditable);
 
     if (e.key === "Escape") {
+      if (!tocModalEl.hidden) {
+        closeToc(true);
+        return;
+      }
       if (!modalEl.hidden) {
         closeDiagramModal();
         return;
@@ -1542,6 +1734,20 @@
     }
 
     if (isTyping || e.ctrlKey || e.metaKey || e.altKey) {
+      return;
+    }
+
+    if (e.key === "t" || e.key === "T") {
+      e.preventDefault();
+      if (tocModalEl.hidden) {
+        openToc();
+      } else {
+        closeToc(true);
+      }
+      return;
+    }
+
+    if (!tocModalEl.hidden) {
       return;
     }
 
@@ -1595,6 +1801,7 @@
 
   // Hash routing
   window.addEventListener("hashchange", function () {
+    closeToc(false);
     const next = parseHash();
     state.route = next;
     if (state.query) {
@@ -1607,6 +1814,7 @@
   });
 
   // Boot
+  syncMenuToggle();
   renderSidebar();
   state.route = parseHash();
   syncSearchChrome();
